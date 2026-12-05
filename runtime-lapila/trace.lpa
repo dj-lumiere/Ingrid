@@ -460,9 +460,11 @@ routine ig_thread_stack_guarantee() -> None
 routine ig_thread_stack_release() -> None
     return
 
-### Every exception passes through here first. A stack overflow is reported as a crash (exit status 82), with how deep
-### the calls went and the stack they used up. In a tracing mode any other fault prints the stack, then the search
-### goes on (EXCEPTION_CONTINUE_SEARCH), so the exception ends the process as it would have.
+### Every exception passes through here first, before anything handles it. A stack overflow is reported as a crash
+### (exit status 82), with how deep the calls went and the stack they used up. In a tracing mode a fault the program
+### can't go on from (see {is_fault}) prints the stack, then the search goes on (EXCEPTION_CONTINUE_SEARCH), so the
+### exception ends the process as it would have. Every other exception passes on silently: Windows raises one for each
+### OutputDebugString message, and a library may throw and catch its own C++ exceptions.
 ### :param pointers: The EXCEPTION_POINTERS, whose first word is the exception record.
 ### :returns: 0 (EXCEPTION_CONTINUE_SEARCH).
 @target(os: "windows")
@@ -480,7 +482,7 @@ routine exception_handler(pointers: @Addr) -> CInt
         size: U64 = (high.load() - low.load()).to[U64]()
         report.unwrap().call(size)
         return 0
-    if TRACE_MODE.load() == TRACE_NONE
+    if TRACE_MODE.load() == TRACE_NONE or not is_fault(code)
         return 0
     name: @[Byte] = exception_name(code).getview()
     ig_console_flush_on_fault()
@@ -495,6 +497,14 @@ routine exception_handler(pointers: @Addr) -> CInt
     fault: U64 = address_field.to[@U64]().peek()
     print_platform_stack(fault)
     return 0
+
+### Whether a Windows exception code is a fault the program can't go on from: a bad memory access, an integer division
+### by zero or an instruction the processor doesn't know.
+### :param code: The exception code.
+### :returns: true for those faults.
+@target(os: "windows")
+routine is_fault(code: U32) -> Bool
+    return code == 0xC0000005 or code == 0xC0000094 or code == 0xC000001D
 
 ### The name of a Windows exception code.
 ### :param code: The exception code.
